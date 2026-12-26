@@ -1,0 +1,51 @@
+INFO ==================================================
+INFO  腳本說明 自動施法 (適合70級以下) (MP 270以上 未滿300)
+INFO  0. 回復魔法 放快速鍵 1 藥水放快速鍵 5
+INFO  1. 滑鼠移到「登出按鈕」上,按 F9 記錄
+INFO  2. 滑鼠移到角色身上,按 F8 開始 / 停止
+INFO  每 1 分鐘使用回復魔法一次,第 9 次後接著使用藍水,共 25 輪
+INFO ==================================================
+
+HOTKEY F8
+
+POINT F9 logout 已記錄登出按鈕位置 ({x}, {y})
+REQUIRE logout 請先把滑鼠移到登出按鈕上,按 F9 記錄
+
+SET HEAL_KEY 1
+SET MANA_KEY 5
+SET HEAL_INTERVAL 1m
+SET CLICK_DELAY 300ms
+
+MSG_HINT F9 記錄登出按鈕 | 滑鼠移到角色身上按 F8 開始 / 停止
+MSG_START 已記錄角色位置 ({x}, {y}),自動施法中
+MSG_STOP 已停止,角色位置已清除
+MSG_NO_POS 請先移動滑鼠到目標位置
+
+LOOP 25
+  LOOP 9
+    KEY $HEAL_KEY
+    WAIT $CLICK_DELAY
+    CLICK right
+    LOG 執行回復魔法一次
+    WAIT $HEAL_INTERVAL
+  END
+
+  KEY $HEAL_KEY
+  WAIT $CLICK_DELAY
+  CLICK right
+  LOG 執行回復魔法一次
+  WAIT $CLICK_DELAY
+
+  KEY $MANA_KEY
+  WAIT $CLICK_DELAY
+  CLICK right
+  LOG 執行使用藍色藥水一次
+  WAIT $HEAL_INTERVAL
+END
+
+WAIT 1s
+MOVE @logout
+CLICK left @logout
+LOG 已登出遊戲,關閉程式
+WAIT 3s
+EXIT
