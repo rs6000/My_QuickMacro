@@ -153,3 +153,4 @@
 ## 相關連連結
 
 - [LIFESTORM 2 REMAKE 樂園重製 討論區](https://www.facebook.com/groups/1200821631364168)
+- [樂園資料庫](https://lifestorm2.flow2.xyz/#/home)
