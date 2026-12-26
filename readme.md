@@ -125,6 +125,20 @@
 
 **以上程式與說明文件，皆由 Claude 免費版 開發&編輯**
 
+## 資料夾結構
+
+```txt
+
+上一層\
+├─ game_profile\              ← 共用登入資料(與 My_QuickMacro 同一層)
+└─ My_QuickMacro\
+   ├─ game_macro.py (主程式)
+   └─ scripts\
+      ├─ scripts_01\  (腳本、log、批次檔)
+      ├─ scripts_02\
+      └─ scripts_03\
+```
+
 ## 後續補充
 
 - 這個程式完成於 2026-12-26、目前運作正常  
