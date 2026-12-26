@@ -123,7 +123,7 @@
 
 ![圖片](screenshot/screenshot_01.png)
 
-## 後續更新紀錄
+**以上程式與說明文件，皆由 Claude 免費版 開發&編輯**
 
 ---
 
