@@ -20,11 +20,13 @@
 #    3. 用快捷鍵(例如 F8)開始 / 停止,視窗上方會顯示目前狀態
 #    4. 啟動時,把腳本裡 INFO 指令寫的說明文字印在終端機
 #    5. 同一份主程式可同時執行多個腳本(各自用自己的批次檔啟動)
+#    6. 按 F8 停止時,自動重新讀取腳本檔,並清空終端機重新顯示說明
 # =====================================================================
 
 # ---------- 匯入需要的工具(Python 內建或已安裝的套件) ----------
 import ctypes          # 呼叫 Windows 系統功能(防止睡眠、啟動鎖)
 import json            # 處理 JSON 格式(把設定傳給網頁用)
+import os              # 作業系統功能(用來清空終端機畫面)
 import re              # 正規表示式(用來替換腳本裡的 $變數)
 import subprocess      # 啟動其他程式(用來啟動 Edge)
 import sys             # 系統資訊(命令列參數、是否打包成 exe)
@@ -51,7 +53,8 @@ PROFILE_DIR = BASE_DIR.parent / "game_profile"
 # main   : 按 F8 當下記錄的滑鼠位置 (x, y)
 # points : 用 POINT 命名記錄的位置,例如 {"logout": (100, 200)}
 # msg    : 提示框目前要顯示的文字
-state = {"on": False, "main": None, "points": {}, "msg": ""}
+# reload : 是否需要重新讀取腳本(按 F8 停止時會設為 True)
+state = {"on": False, "main": None, "points": {}, "msg": "", "reload": False}
 config = {}       # 腳本讀進來的設定(快捷鍵、提示文字等),啟動時才填入
 LOG_FILE = None   # 記錄檔,啟動時才開啟
 
@@ -97,6 +100,20 @@ def log_print(text):
     if LOG_FILE:
         LOG_FILE.write(text + "\n")
         LOG_FILE.flush()                   # 立刻寫進檔案,避免當機時遺失
+
+
+def clear_screen():
+    """清空終端機畫面(Windows 用 cls,其他系統用 clear)。
+       只清畫面,不會動到 log 檔。"""
+    os.system("cls" if os.name == "nt" else "clear")
+
+
+def print_banner(script_path, title):
+    """印出腳本的啟動訊息,以及腳本裡用 INFO 指令寫的自訂說明文字。
+       title 是 '啟動' 或 '重新讀取'。"""
+    log_print(f"===== {stamp_full()} {title},使用腳本:{script_path.name}(開關快捷鍵 {config['hotkey']})=====")
+    for line in config["info"]:
+        log_print(line)
 
 
 def fill(template, x, y):
@@ -262,24 +279,55 @@ def load_script(path):
     return cfg, root
 
 
+def reload_script(script_path):
+    """重新讀取腳本檔(按 F8 停止後呼叫)。
+       成功:清空終端機、重新印出腳本說明,回傳 (新設定, 新動作清單)。
+       失敗:印出錯誤並回傳 None,呼叫端會繼續使用舊版腳本。"""
+    global config
+    try:
+        new_cfg, new_steps = load_script(script_path)
+    except FileNotFoundError:
+        log_print(f"{stamp()} 重新讀取失敗:找不到腳本檔 {script_path.name},繼續使用舊版腳本")
+        return None
+    except ValueError as e:
+        log_print(f"{stamp()} 重新讀取失敗,繼續使用舊版腳本:{e}")
+        return None
+
+    config = new_cfg                       # 先換上新設定,banner 才會印出新的內容
+    clear_screen()                         # 清空終端機畫面(log 檔不受影響)
+    print_banner(script_path, "重新讀取")
+    return new_cfg, new_steps
+
+
 # =====================================================================
 #  提示框:由 Python 主動把狀態「推送」到網頁
+#  推送的內容包含:開關狀態、狀態文字,以及快捷鍵、提示文字、POINT 按鍵。
+#  所以腳本重新讀取後,網頁不用重新整理,就會自動套用新設定。
 # =====================================================================
+def build_payload():
+    """組出要推送給網頁的資料"""
+    return {
+        "on": state["on"],
+        "msg": state["msg"],
+        "hotkey": config["hotkey"],
+        "hint": config["hint"],
+        "points": [{"key": k, "name": n} for k, n, _ in config["points"]],
+    }
+
+
 def push_status(page, force=False):
     """把目前狀態寫進網頁上方的提示框。
-       只有「狀態改變」或「超過 1 秒沒推送」時才會真的寫入,避免太頻繁。"""
-    snap = (state["on"], state["msg"])          # 目前的狀態快照
+       只有「內容改變」或「超過 1 秒沒推送」時才會真的寫入,避免太頻繁。"""
+    payload = build_payload()
+    snap = json.dumps(payload, sort_keys=True, ensure_ascii=False)   # 轉成文字方便比較
     now = time.time()
-    # 狀態沒變、而且距離上次推送不到 1 秒 → 不用重複推送
+    # 內容沒變、而且距離上次推送不到 1 秒 → 不用重複推送
     if not force and snap == _pushed["snap"] and now - _pushed["t"] < 1.0:
         return
     try:
         # page.evaluate:在網頁裡執行一段 JavaScript。
-        # 這裡呼叫網頁裡的 __macroRender 函式,並把狀態傳進去。
-        page.evaluate(
-            "r => window.__macroRender && window.__macroRender(r)",
-            {"on": snap[0], "msg": snap[1]},
-        )
+        # 這裡呼叫網頁裡的 __macroRender 函式,並把資料傳進去。
+        page.evaluate("r => window.__macroRender && window.__macroRender(r)", payload)
         _pushed["snap"] = snap
         _pushed["t"] = now
     except Exception:
@@ -365,6 +413,7 @@ def macro_toggle(x, y):
         state["on"] = False
         state["main"] = None                # 停止時清除記錄的位置
         state["msg"] = config["stop"]
+        state["reload"] = True              # 通知主迴圈:停止後要重新讀取腳本
         log_print(f"{stamp()} [{config['hotkey']}] OFF")
 
 
@@ -408,9 +457,13 @@ INIT_JS = """
     box.style.display = (status.textContent || hint.textContent) ? 'block' : 'none';
   };
 
-  // 由 Python 呼叫(page.evaluate),用來更新提示框的文字與顏色
+  // 由 Python 呼叫(page.evaluate),用來更新提示框,
+  // 同時更新快捷鍵、提示文字、POINT 按鍵(腳本重新讀取後會用到)
   window.__macroRender = (r) => {
     if (!r) return;
+    if (r.hotkey !== undefined) CFG.hotkey = r.hotkey;
+    if (r.points !== undefined) CFG.points = r.points;
+    if (r.hint !== undefined) hint.textContent = r.hint;
     status.textContent = r.msg || '';
     box.style.background = r.on ? 'rgba(0,140,0,.85)' : 'rgba(0,0,0,.75)';  // 開啟=綠色
     refresh();
@@ -549,11 +602,7 @@ def main():
     # log 放在腳本所在的資料夾,檔名與腳本同名(例如 macro_script_3.log),用附加方式寫入
     log_path = script_path.parent / (script_path.stem + ".log")
     LOG_FILE = open(log_path, "a", encoding="utf-8")
-    log_print(f"===== {stamp_full()} 啟動,使用腳本:{script_path.name}(開關快捷鍵 {config['hotkey']})=====")
-
-    # 印出腳本裡用 INFO 指令寫的自訂說明文字
-    for line in config["info"]:
-        log_print(line)
+    print_banner(script_path, "啟動")      # 啟動訊息 + 腳本裡 INFO 寫的說明文字
 
     # ----- 4. 告訴 Windows:執行期間不要睡眠、不要關螢幕 -----
     if sys.platform == "win32":
@@ -606,6 +655,13 @@ def main():
                 if state["on"]:
                     run_steps(page, steps)          # 執行一輪腳本動作
                 else:
+                    # 剛按 F8 停止 → 重新讀取腳本檔
+                    if state["reload"]:
+                        state["reload"] = False
+                        result = reload_script(script_path)
+                        if result:                  # 讀取成功才換上新腳本;失敗就沿用舊的
+                            config, steps = result
+                            state["msg"] = config["stop"]   # 停止訊息改用新腳本的文字
                     page.wait_for_timeout(100)      # 關閉時每 0.1 秒檢查一次
                     push_status(page)               # 同時維持提示框的顯示
         except ScriptExit:
