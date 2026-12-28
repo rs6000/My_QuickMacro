@@ -20,7 +20,10 @@
 #    3. 用快捷鍵(例如 F8)開始 / 停止,視窗上方會顯示目前狀態
 #    4. 啟動時,把腳本裡 INFO 指令寫的說明文字印在終端機
 #    5. 同一份主程式可同時執行多個腳本(各自用自己的批次檔啟動)
-#    6. 按 F8 停止時,自動重新讀取腳本檔,並清空終端機重新顯示說明
+#    6. 【重新讀取】按 F8 停止時只中斷腳本;
+#       下一次按 F8 開始時,才重新讀取腳本檔,並清空終端機重新顯示說明
+#    7. 【可關閉重新讀取】腳本裡寫 SET RELOAD 0 就不會重新讀取
+#       (適合滑鼠連點這類不需要重讀的腳本);SET RELOAD 1 或不寫則會重讀
 # =====================================================================
 
 # ---------- 匯入需要的工具(Python 內建或已安裝的套件) ----------
@@ -49,13 +52,16 @@ BASE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Pat
 PROFILE_DIR = BASE_DIR.parent / "game_profile"
 
 # ===== 全域狀態(這個腳本程序自己的記事本,不同腳本之間互不影響) =====
-# on     : 巨集現在是否正在執行
-# main   : 按 F8 當下記錄的滑鼠位置 (x, y)
-# points : 用 POINT 命名記錄的位置,例如 {"logout": (100, 200)}
-# msg    : 提示框目前要顯示的文字
-# reload : 是否需要重新讀取腳本(按 F8 停止時會設為 True)
-state = {"on": False, "main": None, "points": {}, "msg": "", "reload": False}
+# on          : 巨集現在是否正在執行
+# main        : 按 F8 當下記錄的滑鼠位置 (x, y)
+# points      : 用 POINT 命名記錄的位置,例如 {"logout": (100, 200)}
+# msg         : 提示框目前要顯示的文字
+# need_reload : 下次按 F8 開始時,是否要先重新讀取腳本(停止過一次之後才需要)
+state = {"on": False, "main": None, "points": {}, "msg": "", "need_reload": False}
 config = {}       # 腳本讀進來的設定(快捷鍵、提示文字等),啟動時才填入
+# SCRIPT:目前使用的腳本。path 是腳本檔位置,steps 是讀進來的動作清單。
+# 重新讀取成功時,steps 會被換成新的內容。
+SCRIPT = {"path": None, "steps": None}
 LOG_FILE = None   # 記錄檔,啟動時才開啟
 
 # 記錄「上一次推送給提示框的內容與時間」,用來判斷要不要重新推送
@@ -174,6 +180,7 @@ def load_script(path):
     """讀取腳本檔,回傳 (設定, 動作清單)。
        格式有錯時,會丟出 ValueError 並指出是第幾行。"""
     cfg = {"hotkey": "F8",                              # 開關快捷鍵(預設 F8)
+           "reload": True,      # 按 F8 開始時是否重新讀取腳本(SET RELOAD 0 可關閉)
            "hint": "", "start": "", "stop": "", "no_pos": "",   # 各種提示文字
            "info": [],          # 啟動時印在終端機的說明文字(每行一筆)
            "points": [],        # 每筆是 (按鍵, 名稱, 訊息)
@@ -211,6 +218,10 @@ def load_script(path):
                 if not name or not value.strip():
                     raise ValueError("格式應為 SET 名稱 值")
                 variables[name] = value.strip()
+                if name == "RELOAD":                    # 特殊變數:是否重新讀取腳本
+                    if value.strip() not in ("0", "1"):
+                        raise ValueError("RELOAD 只能設為 0 或 1")
+                    cfg["reload"] = (value.strip() == "1")
             elif cmd == "HOTKEY":                       # HOTKEY F8
                 cfg["hotkey"] = args[0]
             elif cmd == "POINT":                        # POINT 按鍵 名稱 訊息
@@ -279,24 +290,26 @@ def load_script(path):
     return cfg, root
 
 
-def reload_script(script_path):
-    """重新讀取腳本檔(按 F8 停止後呼叫)。
-       成功:清空終端機、重新印出腳本說明,回傳 (新設定, 新動作清單)。
-       失敗:印出錯誤並回傳 None,呼叫端會繼續使用舊版腳本。"""
+def reload_script():
+    """重新讀取腳本檔(按 F8 開始時,如果之前停止過而且 RELOAD 為 1 就會呼叫)。
+       成功:換上新設定與新動作、清空終端機、重新印出腳本說明,回傳 True。
+       失敗:印出錯誤原因,保留舊版腳本不動,回傳 False(呼叫端不會啟動巨集)。"""
     global config
+    path = SCRIPT["path"]
     try:
-        new_cfg, new_steps = load_script(script_path)
+        new_cfg, new_steps = load_script(path)
     except FileNotFoundError:
-        log_print(f"{stamp()} 重新讀取失敗:找不到腳本檔 {script_path.name},繼續使用舊版腳本")
-        return None
+        log_print(f"{stamp()} 重新讀取失敗:找不到腳本檔 {path.name}。不啟動,請修正後再按一次 {config['hotkey']}")
+        return False
     except ValueError as e:
-        log_print(f"{stamp()} 重新讀取失敗,繼續使用舊版腳本:{e}")
-        return None
+        log_print(f"{stamp()} 重新讀取失敗,不啟動,請修正後再按一次 {config['hotkey']}:{e}")
+        return False
 
-    config = new_cfg                       # 先換上新設定,banner 才會印出新的內容
+    config = new_cfg                       # 換上新設定(banner 才會印出新的內容)
+    SCRIPT["steps"] = new_steps            # 換上新的動作清單
     clear_screen()                         # 清空終端機畫面(log 檔不受影響)
-    print_banner(script_path, "重新讀取")
-    return new_cfg, new_steps
+    print_banner(path, "重新讀取")
+    return True
 
 
 # =====================================================================
@@ -400,20 +413,35 @@ def macro_toggle(x, y):
         if x is None:                       # 網頁還沒偵測到滑鼠移動過
             state["msg"] = config["no_pos"]
             return
-        for name, msg in config["require"].items():   # 檢查必要的位置是否已記錄
+
+        # 步驟 1:如果之前停止過(而且腳本沒有設定 RELOAD 0),先重新讀取腳本。
+        # 第一次啟動時不需要,因為剛讀過。
+        if state["need_reload"]:
+            if not reload_script():
+                # 讀取失敗:不啟動,保留舊版腳本,need_reload 維持 True,
+                # 所以修好腳本後再按一次開關鍵,就會再次嘗試讀取
+                state["msg"] = "腳本讀取失敗,請查看終端機"
+                return
+            state["need_reload"] = False
+
+        # 步驟 2:檢查必要的位置是否已記錄(用的是剛讀進來的新設定)
+        for name, msg in config["require"].items():
             if name not in state["points"]:
                 state["msg"] = msg
                 return
-        state["main"] = (x, y)              # 記錄角色位置
+
+        # 步驟 3:記錄角色位置並開始
+        state["main"] = (x, y)
         state["on"] = True
         state["msg"] = fill(config["start"], x, y)
         log_print(f"{stamp()} [{config['hotkey']}] ON")
     else:
-        # ----- 目前是開啟 → 停止 -----
+        # ----- 目前是開啟 → 停止(只中斷,不讀檔) -----
         state["on"] = False
         state["main"] = None                # 停止時清除記錄的位置
         state["msg"] = config["stop"]
-        state["reload"] = True              # 通知主迴圈:停止後要重新讀取腳本
+        # RELOAD 為 1 才需要在下次開始時重新讀取;為 0 就直接續跑,不讀檔
+        state["need_reload"] = config["reload"]
         log_print(f"{stamp()} [{config['hotkey']}] OFF")
 
 
@@ -597,6 +625,8 @@ def main():
     except ValueError as e:
         print(f"腳本錯誤:{e}")
         sys.exit(1)
+    SCRIPT["path"] = script_path           # 記住腳本位置,之後重新讀取時要用
+    SCRIPT["steps"] = steps                # 目前使用的動作清單
 
     # ----- 3. 開啟記錄檔 -----
     # log 放在腳本所在的資料夾,檔名與腳本同名(例如 macro_script_3.log),用附加方式寫入
@@ -650,25 +680,20 @@ def main():
         print("結束腳本:在終端機按 Ctrl+C,或關閉該視窗。")
 
         # ----- 7. 主迴圈:不斷檢查是否開啟,開啟就執行動作 -----
+        # 注意:腳本的重新讀取是在 macro_toggle 裡(按 F8 開始時)處理的,
+        #       所以這裡每一輪都從 SCRIPT["steps"] 取得「目前最新」的動作清單。
         try:
             while True:
                 if state["on"]:
-                    run_steps(page, steps)          # 執行一輪腳本動作
+                    run_steps(page, SCRIPT["steps"])    # 執行一輪腳本動作
                 else:
-                    # 剛按 F8 停止 → 重新讀取腳本檔
-                    if state["reload"]:
-                        state["reload"] = False
-                        result = reload_script(script_path)
-                        if result:                  # 讀取成功才換上新腳本;失敗就沿用舊的
-                            config, steps = result
-                            state["msg"] = config["stop"]   # 停止訊息改用新腳本的文字
-                    page.wait_for_timeout(100)      # 關閉時每 0.1 秒檢查一次
-                    push_status(page)               # 同時維持提示框的顯示
+                    page.wait_for_timeout(100)          # 關閉時每 0.1 秒檢查一次
+                    push_status(page)                   # 同時維持提示框的顯示
         except ScriptExit:
             log_print(f"{stamp()} 腳本執行完畢,結束程式")
-        except KeyboardInterrupt:                   # 在 cmd 按 Ctrl+C
+        except KeyboardInterrupt:                       # 在 cmd 按 Ctrl+C
             log_print(f"{stamp()} 已手動停止腳本")
-        except Exception:                           # 其他情況,通常是視窗被關閉
+        except Exception:                               # 其他情況,通常是視窗被關閉
             log_print(f"{stamp()} 視窗已關閉,腳本結束")
         finally:
             # 不論怎麼結束,都會做的收尾工作
