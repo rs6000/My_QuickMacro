@@ -1,0 +1,62 @@
+INFO ==================================================
+INFO  腳本說明 自動施法 (適合一轉前) (MP 220)
+INFO  0. 連擊放快速鍵 7,施法放快速鍵 3,藍水放快速鍵 5
+INFO  1. 滑鼠移到「登出按鈕」上,按 F9 記錄
+INFO  2. 滑鼠移到角色身上,按 F8 開始 / 停止
+INFO  流程:按 7 連點右鍵 250 次 → 按 3 施法,重複 5 次後按 5 喝藍水
+INFO  藍水喝 20 次後登出
+INFO ==================================================
+
+HOTKEY F8
+
+POINT F9 logout 已記錄登出按鈕位置 ({x}, {y})
+REQUIRE logout 請先把滑鼠移到登出按鈕上,按 F9 記錄
+
+# ===== 按鍵設定 =====
+SET CLICK_KEY 7
+SET CAST_KEY 3
+SET MANA_KEY 5
+
+# ===== 次數與時間(想調整就改這裡) =====
+SET CLICKS 250
+SET CLICK_GAP 500ms
+SET CASTS_PER_POTION 5
+SET POTIONS 20
+SET KEY_DELAY 300ms
+
+MSG_HINT F9 記錄登出按鈕 | 滑鼠移到角色身上按 F8 開始 / 停止
+MSG_START 已記錄角色位置 ({x}, {y}),自動施法中
+MSG_STOP 已停止,角色位置已清除
+MSG_NO_POS 請先移動滑鼠到目標位置
+
+# ===== 動作:喝藍水的次數就是總輪數 =====
+LOOP $POTIONS
+  LOOP $CASTS_PER_POTION
+    KEY $CLICK_KEY
+    WAIT $KEY_DELAY
+    LOG 按鍵 $CLICK_KEY,開始連點右鍵 $CLICKS 次
+    LOOP $CLICKS
+      CLICK right
+      WAIT $CLICK_GAP
+    END
+
+    KEY $CAST_KEY
+    WAIT $KEY_DELAY
+    CLICK right
+    LOG 執行施法一次(按鍵 $CAST_KEY)
+    WAIT $KEY_DELAY
+  END
+
+  KEY $MANA_KEY
+  WAIT $KEY_DELAY
+  CLICK right
+  LOG 執行使用藍色藥水一次(按鍵 $MANA_KEY)
+  WAIT $KEY_DELAY
+END
+
+WAIT 1s
+MOVE @logout
+CLICK left @logout
+LOG 已登出遊戲,關閉程式
+WAIT 3s
+EXIT
